@@ -30,6 +30,13 @@ function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height)
 
   const activeStates = new Set<number>()
+  const activeTransitions = new Set<string>()
+
+  if (store.tutorialMode) {
+    store.tutorialHighlightedStates.forEach(s => activeStates.add(s))
+    store.tutorialHighlightedTransitions.forEach(t => activeTransitions.add(t))
+  }
+
   if (store.matchResult && store.currentStep < store.matchResult.steps.length) {
     const step = store.matchResult.steps[store.currentStep]
     if (step) { activeStates.add(step.currentState); activeStates.add(step.nextState) }
@@ -41,9 +48,10 @@ function draw() {
     const to = store.nfa!.states.find(s => s.id === t.to)
     if (!from || !to) return
 
-    const isActive = activeStates.has(t.from) && activeStates.has(t.to)
-    ctx.strokeStyle = isActive ? '#f97316' : '#475569'
-    ctx.lineWidth = isActive ? 2.5 : 1
+    const isActive = activeStates.has(t.from) && activeStates.has(t.to) || activeTransitions.has(`${t.from}->${t.to}`)
+    const isTutorialHighlight = store.tutorialMode && store.tutorialHighlightedTransitions.has(`${t.from}->${t.to}`)
+    ctx.strokeStyle = isTutorialHighlight ? '#22d3ee' : isActive ? '#f97316' : '#475569'
+    ctx.lineWidth = isTutorialHighlight ? 3.5 : isActive ? 2.5 : 1
     ctx.beginPath()
     ctx.moveTo(from.x, from.y)
 
@@ -68,7 +76,7 @@ function draw() {
     ctx.lineTo(ex - Math.cos(angle - 0.4) * 8, ey - Math.sin(angle - 0.4) * 8)
     ctx.lineTo(ex - Math.cos(angle + 0.4) * 8, ey - Math.sin(angle + 0.4) * 8)
     ctx.closePath()
-    ctx.fillStyle = isActive ? '#f97316' : '#475569'
+    ctx.fillStyle = isTutorialHighlight ? '#22d3ee' : isActive ? '#f97316' : '#475569'
     ctx.fill()
 
     // Label
@@ -76,8 +84,8 @@ function draw() {
     const dx2 = to.x - from.x, dy2 = to.y - from.y
     const len2 = Math.sqrt(dx2 * dx2 + dy2 * dy2) || 1
     const lx = mx - dy2 / len2 * 15, ly = my + dx2 / len2 * 15
-    ctx.fillStyle = isActive ? '#fbbf24' : '#94a3b8'
-    ctx.font = '11px monospace'
+    ctx.fillStyle = isTutorialHighlight ? '#67e8f9' : isActive ? '#fbbf24' : '#94a3b8'
+    ctx.font = isTutorialHighlight ? 'bold 12px monospace' : '11px monospace'
     ctx.textAlign = 'center'
     ctx.fillText(t.label, lx, ly)
   })
@@ -85,14 +93,15 @@ function draw() {
   // Draw states
   store.nfa.states.forEach(s => {
     const isActive = activeStates.has(s.id)
-    const color = s.isStart ? '#06b6d4' : s.isAccept ? '#22c55e' : isActive ? '#f97316' : '#475569'
+    const isTutorialHighlight = store.tutorialMode && store.tutorialHighlightedStates.has(s.id)
+    const color = s.isStart ? '#06b6d4' : s.isAccept ? '#22c55e' : isTutorialHighlight ? '#22d3ee' : isActive ? '#f97316' : '#475569'
 
     ctx.beginPath()
     ctx.arc(s.x, s.y, 20, 0, Math.PI * 2)
     ctx.fillStyle = color
     ctx.fill()
-    ctx.strokeStyle = isActive ? '#fbbf24' : '#1e293b'
-    ctx.lineWidth = 2
+    ctx.strokeStyle = isTutorialHighlight ? '#a5f3fc' : isActive ? '#fbbf24' : '#1e293b'
+    ctx.lineWidth = isTutorialHighlight ? 3 : 2
     ctx.stroke()
 
     if (s.isAccept) {
@@ -128,5 +137,5 @@ function draw() {
 }
 
 onMounted(() => { draw() })
-watch(() => [store.nfa, store.currentStep], () => draw(), { deep: true })
+watch(() => [store.nfa, store.currentStep, store.tutorialMode, store.tutorialCurrentStepIndex], () => draw(), { deep: true })
 </script>

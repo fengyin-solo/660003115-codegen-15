@@ -1,8 +1,24 @@
 <template>
   <div class="min-h-screen bg-slate-900 text-slate-200">
     <header class="border-b border-slate-700 px-6 py-4">
-      <h1 class="text-2xl font-bold text-cyan-400">正则表达式可视化调试器</h1>
-      <p class="text-sm text-slate-500 mt-1">NFA 状态机可视化 · 逐步匹配高亮 · 分组捕获 · 回溯追踪</p>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 class="text-2xl font-bold text-cyan-400">正则表达式可视化调试器</h1>
+          <p class="text-sm text-slate-500 mt-1">NFA 状态机可视化 · 逐步匹配高亮 · 分组捕获 · 回溯追踪</p>
+        </div>
+        <button
+          @click="store.toggleTutorialMode"
+          :class="[
+            'px-4 py-2 rounded-lg text-sm font-bold transition-all flex items-center gap-2',
+            store.tutorialMode
+              ? 'bg-cyan-600 hover:bg-cyan-500 text-white shadow-lg shadow-cyan-900/50 ring-2 ring-cyan-400'
+              : 'bg-slate-700 hover:bg-slate-600 text-slate-200'
+          ]"
+        >
+          <span>📚</span>
+          {{ store.tutorialMode ? '退出教学模式' : '进入教学模式' }}
+        </button>
+      </div>
     </header>
 
     <div class="flex flex-col lg:flex-row gap-4 p-4">
@@ -12,6 +28,7 @@
       </div>
 
       <div class="lg:w-1/2 space-y-4">
+        <TutorialMode v-if="store.tutorialMode" />
         <NfaVisualizer />
         <MatchHighlight />
       </div>
@@ -29,7 +46,7 @@
           <div v-else class="text-slate-500 text-sm">点击"执行匹配"开始</div>
         </div>
 
-        <div class="bg-slate-800 rounded-lg p-4 border border-slate-700">
+        <div v-if="!store.tutorialMode" class="bg-slate-800 rounded-lg p-4 border border-slate-700">
           <h3 class="text-sm font-bold text-slate-400 mb-3">逐步控制</h3>
           <div class="flex flex-wrap items-center gap-2 mb-3">
             <button @click="store.stepBackward" :disabled="store.currentStep === 0" class="px-3 py-1 bg-slate-700 hover:bg-slate-600 disabled:opacity-30 rounded text-sm">⏮ 上一步</button>
@@ -64,6 +81,7 @@ import RegexEditor from './components/RegexEditor.vue'
 import NfaVisualizer from './components/NfaVisualizer.vue'
 import MatchHighlight from './components/MatchHighlight.vue'
 import TemplateLibrary from './components/TemplateLibrary.vue'
+import TutorialMode from './components/TutorialMode.vue'
 
 const store = useRegexStore()
 onMounted(() => store.execute())

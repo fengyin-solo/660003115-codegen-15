@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { NFA, MatchResult, MatchStep, RegexTemplate, ASTNode } from '../types'
+import type { NFA, MatchResult, MatchStep, RegexTemplate, ASTNode, ExpressionSegment, TutorialStep, TutorialData } from '../types'
 
 const GROUP_COLORS = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#3b82f6', '#8b5cf6', '#ec4899', '#14b8a6']
 
@@ -391,6 +391,311 @@ export function parseAST(pattern: string): ASTNode {
   return parseOr()
 }
 
+function getTypeExplanation(type: ExpressionSegment['type'], value?: string): string {
+  const explanations: Record<string, string> = {
+    char: `匹配单个字符 '${value}'`,
+    dot: '匹配除换行符外的任意单个字符',
+    digit: '匹配任意数字字符 (0-9)',
+    word: '匹配单词字符 (字母、数字、下划线)',
+    space: '匹配任意空白字符 (空格、制表符、换行等)',
+    charclass: `匹配字符集合 [${value}] 中的任意一个字符`,
+    anchor: value === '^' ? '匹配字符串的开头位置' : '匹配字符串的结尾位置',
+    group: value ? `捕获分组 #${value}：将括号内的匹配结果保存到分组中` : '捕获分组：将括号内的匹配结果保存到分组中',
+    or: '或运算：匹配左边或右边的表达式',
+    concat: '连接运算：按顺序依次匹配',
+    star: '匹配前面的元素 0 次或多次 (贪婪模式)',
+    plus: '匹配前面的元素 1 次或多次 (贪婪模式)',
+    question: '匹配前面的元素 0 次或 1 次 (可选)',
+    quantifier: '量词：控制前面元素的重复次数',
+    escape: `转义字符：匹配特殊字符 '${value}' 本身`
+  }
+  return explanations[type] || `${type} 元素`
+}
+
+function getTypeExample(type: ExpressionSegment['type'], value?: string): string {
+  const examples: Record<string, string> = {
+    char: `'a' 匹配字符 a`,
+    dot: `'.' 可匹配 'a'、'1'、'#' 等`,
+    digit: `'\\d' 可匹配 '0'-'9'`,
+    word: `'\\w' 可匹配字母、数字、下划线`,
+    space: `'\\s' 匹配空格、Tab等`,
+    charclass: `'[${value || 'abc'}]' 匹配其中任一字符`,
+    anchor: value === '^' ? `'^abc' 匹配以 abc 开头的字符串` : `'abc$' 匹配以 abc 结尾的字符串`,
+    group: `'(abc)' 匹配 abc 并保存为分组`,
+    or: `'a|b' 匹配 a 或 b`,
+    concat: `'ab' 先匹配 a 再匹配 b`,
+    star: `'a*' 匹配 '', 'a', 'aa', 'aaa'...`,
+    plus: `'a+' 匹配 'a', 'aa', 'aaa'...`,
+    question: `'a?' 匹配 '' 或 'a'`,
+    quantifier: `'a{2,4}' 匹配 'aa','aaa','aaaa'`,
+    escape: `'\\.' 匹配点号本身而非任意字符`
+  }
+  return examples[type] || ''
+}
+
+export function parseExpressionSegments(pattern: string): ExpressionSegment[] {
+  const segments: ExpressionSegment[] = []
+  let pos = 0
+  let id = 0
+
+  while (pos < pattern.length) {
+    const ch = pattern[pos]
+
+    if (ch === '^' || ch === '$') {
+      segments.push({
+        id: id++,
+        text: ch,
+        type: 'anchor',
+        explanation: getTypeExplanation('anchor', ch),
+        example: getTypeExample('anchor', ch),
+        startPos: pos,
+        endPos: pos + 1
+      })
+      pos++
+    } else if (ch === '.') {
+      segments.push({
+        id: id++,
+        text: '.',
+        type: 'dot',
+        explanation: getTypeExplanation('dot'),
+        example: getTypeExample('dot'),
+        startPos: pos,
+        endPos: pos + 1
+      })
+      pos++
+    } else if (ch === '\\') {
+      pos++
+      const escaped = pattern[pos]
+      let type: ExpressionSegment['type'] = 'escape'
+      let value = escaped
+      if (escaped === 'd') { type = 'digit' }
+      else if (escaped === 'w') { type = 'word' }
+      else if (escaped === 's') { type = 'space' }
+      else { type = 'escape'; value = escaped }
+      segments.push({
+        id: id++,
+        text: '\\' + escaped,
+        type,
+        explanation: getTypeExplanation(type, value),
+        example: getTypeExample(type, value),
+        startPos: pos - 1,
+        endPos: pos + 1
+      })
+      pos++
+    } else if (ch === '[') {
+      const start = pos
+      pos++
+      let cls = ''
+      if (pattern[pos] === '^') { cls += '^'; pos++ }
+      while (pos < pattern.length && pattern[pos] !== ']') {
+        cls += pattern[pos]
+        pos++
+      }
+      pos++
+      segments.push({
+        id: id++,
+        text: pattern.substring(start, pos),
+        type: 'charclass',
+        explanation: getTypeExplanation('charclass', cls),
+        example: getTypeExample('charclass', cls),
+        startPos: start,
+        endPos: pos
+      })
+    } else if (ch === '(') {
+      const start = pos
+      pos++
+      let depth = 1
+      let hasNonCapture = false
+      if (pattern[pos] === '?' && pattern[pos + 1] === ':') { hasNonCapture = true; pos += 2 }
+      while (pos < pattern.length && depth > 0) {
+        if (pattern[pos] === '(') depth++
+        else if (pattern[pos] === ')') depth--
+        if (depth > 0) pos++
+      }
+      pos++
+      segments.push({
+        id: id++,
+        text: pattern.substring(start, pos),
+        type: 'group',
+        explanation: hasNonCapture ? '非捕获分组：用于分组但不保存匹配结果' : getTypeExplanation('group', String(id)),
+        example: getTypeExample('group'),
+        startPos: start,
+        endPos: pos
+      })
+    } else if (ch === '|') {
+      segments.push({
+        id: id++,
+        text: '|',
+        type: 'or',
+        explanation: getTypeExplanation('or'),
+        example: getTypeExample('or'),
+        startPos: pos,
+        endPos: pos + 1
+      })
+      pos++
+    } else if (['*', '+', '?', '{'].includes(ch)) {
+      const start = pos
+      if (ch === '{') {
+        while (pos < pattern.length && pattern[pos] !== '}') pos++
+        pos++
+      } else {
+        pos++
+      }
+      if (pos < pattern.length && pattern[pos] === '?') pos++
+      const qText = pattern.substring(start, pos)
+      let qType: ExpressionSegment['type'] = 'quantifier'
+      if (qText === '*' || qText === '*?') qType = 'star'
+      else if (qText === '+' || qText === '+?') qType = 'plus'
+      else if (qText === '?' || qText === '??') qType = 'question'
+      segments.push({
+        id: id++,
+        text: qText,
+        type: qType,
+        explanation: getTypeExplanation(qType) + (qText.endsWith('?') && qText.length > 1 ? ' (惰性模式)' : ''),
+        example: getTypeExample(qType),
+        startPos: start,
+        endPos: pos
+      })
+    } else {
+      segments.push({
+        id: id++,
+        text: ch,
+        type: 'char',
+        explanation: getTypeExplanation('char', ch),
+        example: getTypeExample('char', ch),
+        startPos: pos,
+        endPos: pos + 1
+      })
+      pos++
+    }
+  }
+
+  return segments
+}
+
+export function generateTutorialSteps(
+  pattern: string,
+  testString: string,
+  segments: ExpressionSegment[],
+  nfa: NFA | null,
+  matchResult: MatchResult | null
+): TutorialStep[] {
+  const steps: TutorialStep[] = []
+  let stepId = 0
+
+  steps.push({
+    id: stepId++,
+    phase: 'intro',
+    title: '欢迎来到正则表达式教学模式',
+    description: `本教程将逐步为你讲解正则表达式 \`${pattern}\` 的结构和工作原理。\n\n测试字符串：\`${testString}\`\n\n我们将经历以下阶段：\n1. 表达式结构解析 - 拆解每个组成部分的含义\n2. NFA 状态机构建 - 了解状态机如何工作\n3. 匹配过程演示 - 逐步观察字符匹配和状态转移\n4. 结果总结 - 回顾匹配结果`,
+    code: pattern
+  })
+
+  steps.push({
+    id: stepId++,
+    phase: 'structure',
+    title: '表达式整体结构',
+    description: `该正则表达式共包含 ${segments.length} 个组成部分：\n\n${segments.map((s, i) => `${i + 1}. \`${s.text}\` - ${s.type}`).join('\n')}\n\n接下来我们逐一讲解每个部分。`,
+    highlightedSegmentIds: segments.map(s => s.id),
+    code: pattern
+  })
+
+  segments.forEach((seg, idx) => {
+    steps.push({
+      id: stepId++,
+      phase: 'structure',
+      title: `第 ${idx + 1} 部分：${seg.text}`,
+      description: `**类型**: ${seg.type}\n\n**作用**: ${seg.explanation}\n\n${seg.example ? `**示例**: ${seg.example}` : ''}`,
+      highlightedSegmentIds: [seg.id],
+      code: pattern
+    })
+  })
+
+  if (nfa) {
+    steps.push({
+      id: stepId++,
+      phase: 'state',
+      title: 'NFA 状态机总览',
+      description: `正则表达式被编译为一个非确定性有限自动机 (NFA)：\n\n- **状态总数**: ${nfa.states.length} 个状态\n- **起始状态**: 状态 ${nfa.startState} (青色)\n- **接受状态**: ${nfa.acceptStates.map(s => '状态 ' + s).join(', ')} (绿色)\n- **转移边数**: ${nfa.transitions.length} 条\n\n匹配过程就是从起始状态出发，沿着转移边前进，看能否到达接受状态。`,
+      highlightedStates: [nfa.startState, ...nfa.acceptStates],
+      code: pattern
+    })
+
+    if (nfa.transitions.length > 0) {
+      const sampleTransitions = nfa.transitions.slice(0, Math.min(5, nfa.transitions.length))
+      steps.push({
+        id: stepId++,
+        phase: 'state',
+        title: '状态转移示例',
+        description: `以下是状态机中的关键转移：\n\n${sampleTransitions.map(t => `- 状态 ${t.from} → 状态 ${t.to}，通过 ${t.label === 'ε' ? 'ε (空转移，无需字符)' : '字符 `' + t.label + '`'}`).join('\n')}\n\n${nfa.transitions.length > 5 ? `...还有 ${nfa.transitions.length - 5} 条转移` : ''}`,
+        highlightedTransitions: sampleTransitions.map(t => ({ from: t.from, to: t.to })),
+        code: pattern
+      })
+    }
+  }
+
+  if (matchResult && matchResult.steps.length > 0) {
+    steps.push({
+      id: stepId++,
+      phase: 'match',
+      title: '匹配过程开始',
+      description: matchResult.matched
+        ? `匹配成功！共执行了 ${matchResult.steps.length} 步，经历 ${matchResult.backtracks} 次回溯。\n\n匹配到的文本: \`${matchResult.matchText}\`\n\n现在我们逐步演示匹配过程...`
+        : `匹配失败！共执行了 ${matchResult.steps.length} 步，经历 ${matchResult.backtracks} 次回溯。\n\n让我们看看匹配过程中发生了什么...`,
+      matchStepIndex: 0,
+      code: pattern
+    })
+
+    const keySteps: number[] = []
+    const stepCount = matchResult.steps.length
+    if (stepCount <= 10) {
+      for (let i = 0; i < stepCount; i++) keySteps.push(i)
+    } else {
+      keySteps.push(0)
+      const step = Math.floor(stepCount / 6)
+      for (let i = step; i < stepCount - 1; i += step) {
+        keySteps.push(i)
+      }
+      keySteps.push(stepCount - 1)
+      for (let i = 0; i < stepCount; i++) {
+        if (matchResult.steps[i].isBacktrack && !keySteps.includes(i)) {
+          keySteps.push(i)
+        }
+      }
+      keySteps.sort((a, b) => a - b)
+    }
+
+    keySteps.forEach(idx => {
+      const s = matchResult.steps[idx]
+      const transitions = nfa?.transitions.filter(t => t.from === s.currentState && t.to === s.nextState) || []
+      steps.push({
+        id: stepId++,
+        phase: 'match',
+        title: `匹配步骤 #${idx + 1}${s.isBacktrack ? ' - 回溯发生' : ''}`,
+        description: s.isBacktrack
+          ? `**回溯发生！**\n\n- 当前位置: 第 ${s.charIndex} 个字符 \`${s.char}\`\n- 当前状态: 状态 ${s.currentState}\n- 原因: 无法找到有效的转移，需要回退到上一个决策点重新尝试`
+          : `- 当前位置: 第 ${s.charIndex} 个字符 \`${s.char}\`\n- 状态转移: 状态 ${s.currentState} → 状态 ${s.nextState}\n- 匹配字符: \`${s.char}\`\n- 转移标签: \`${s.transition}\`\n\n${transitions.length > 0 ? `这是一条有效的转移路径。` : ''}`,
+        matchStepIndex: idx,
+        highlightedStates: s.currentState >= 0 ? [s.currentState] : [],
+        highlightedTransitions: transitions.length > 0 ? transitions.map(t => ({ from: t.from, to: t.to })) : undefined,
+        code: pattern
+      })
+    })
+  }
+
+  steps.push({
+    id: stepId++,
+    phase: 'conclusion',
+    title: '教学总结',
+    description: matchResult
+      ? `**匹配结果**: ${matchResult.matched ? '✅ 匹配成功' : '❌ 匹配失败'}\n\n**统计数据**:\n- 总步数: ${matchResult.totalSteps}\n- 回溯次数: ${matchResult.backtracks}\n- 耗时: ${matchResult.duration}ms\n${matchResult.matched ? `\n**匹配文本**: \`${matchResult.matchText}\`` : ''}\n\n你现在应该对正则表达式的工作原理有了更深入的理解！可以尝试修改表达式或测试字符串，或者使用模板库中的其他模式继续学习。`
+      : '教学演示已完成。你可以尝试修改正则表达式或测试字符串来观察不同的匹配过程。',
+    code: pattern
+  })
+
+  return steps
+}
+
 export const useRegexStore = defineStore('regex', () => {
   const pattern = ref('^([a-zA-Z0-9._%+-]+)@([a-zA-Z0-9.-]+)\\.([a-zA-Z]{2,})$')
   const testString = ref('user@example.com admin@mail.org invalid-email')
@@ -401,6 +706,13 @@ export const useRegexStore = defineStore('regex', () => {
   const ast = ref<ASTNode | null>(null)
   const error = ref('')
   const selectedTemplate = ref<string>('')
+
+  const tutorialMode = ref(false)
+  const tutorialSegments = ref<ExpressionSegment[]>([])
+  const tutorialSteps = ref<TutorialStep[]>([])
+  const tutorialCurrentStepIndex = ref(0)
+  const tutorialIsPlaying = ref(false)
+  let tutorialPlayInterval: ReturnType<typeof setInterval> | null = null
 
   const groupColors = GROUP_COLORS
 
@@ -416,6 +728,29 @@ export const useRegexStore = defineStore('regex', () => {
     }
   })
 
+  const currentTutorialStep = computed(() => {
+    if (tutorialSteps.value.length === 0) return null
+    return tutorialSteps.value[tutorialCurrentStepIndex.value]
+  })
+
+  const tutorialHighlightedStates = computed(() => {
+    const step = currentTutorialStep.value
+    if (!step || !step.highlightedStates) return new Set<number>()
+    return new Set(step.highlightedStates)
+  })
+
+  const tutorialHighlightedTransitions = computed(() => {
+    const step = currentTutorialStep.value
+    if (!step || !step.highlightedTransitions) return new Set<string>()
+    return new Set(step.highlightedTransitions.map(t => `${t.from}->${t.to}`))
+  })
+
+  const tutorialHighlightedSegments = computed(() => {
+    const step = currentTutorialStep.value
+    if (!step || !step.highlightedSegmentIds) return new Set<number>()
+    return new Set(step.highlightedSegmentIds)
+  })
+
   function execute() {
     error.value = ''
     try {
@@ -424,11 +759,22 @@ export const useRegexStore = defineStore('regex', () => {
       matchResult.value = runMatch(built.states, built.startState, testString.value)
       ast.value = parseAST(pattern.value)
       currentStep.value = 0
+      tutorialSegments.value = parseExpressionSegments(pattern.value)
+      tutorialSteps.value = generateTutorialSteps(
+        pattern.value,
+        testString.value,
+        tutorialSegments.value,
+        nfa.value,
+        matchResult.value
+      )
+      tutorialCurrentStepIndex.value = 0
     } catch (e: any) {
       error.value = e.message || '正则表达式解析错误'
       nfa.value = null
       matchResult.value = null
       ast.value = null
+      tutorialSegments.value = []
+      tutorialSteps.value = []
     }
   }
 
@@ -479,10 +825,79 @@ export const useRegexStore = defineStore('regex', () => {
     isPlaying.value = false
   }
 
+  function toggleTutorialMode() {
+    tutorialMode.value = !tutorialMode.value
+    if (tutorialMode.value) {
+      tutorialCurrentStepIndex.value = 0
+      stopTutorialPlay()
+    }
+  }
+
+  function tutorialStepForward() {
+    if (tutorialCurrentStepIndex.value < tutorialSteps.value.length - 1) {
+      tutorialCurrentStepIndex.value++
+      syncMatchStepFromTutorial()
+    }
+  }
+
+  function tutorialStepBackward() {
+    if (tutorialCurrentStepIndex.value > 0) {
+      tutorialCurrentStepIndex.value--
+      syncMatchStepFromTutorial()
+    }
+  }
+
+  function tutorialResetStep() {
+    tutorialCurrentStepIndex.value = 0
+    syncMatchStepFromTutorial()
+  }
+
+  function syncMatchStepFromTutorial() {
+    const step = currentTutorialStep.value
+    if (step && step.matchStepIndex !== undefined && matchResult.value) {
+      if (step.matchStepIndex < matchResult.value.steps.length) {
+        currentStep.value = step.matchStepIndex
+      }
+    }
+  }
+
+  function tutorialPlay() {
+    tutorialIsPlaying.value = true
+    stopTutorialPlay()
+    tutorialPlayInterval = setInterval(() => {
+      if (tutorialCurrentStepIndex.value < tutorialSteps.value.length - 1) {
+        tutorialCurrentStepIndex.value++
+        syncMatchStepFromTutorial()
+      } else {
+        stopTutorialPlay()
+      }
+    }, 3000)
+  }
+
+  function stopTutorialPlay() {
+    tutorialIsPlaying.value = false
+    if (tutorialPlayInterval) {
+      clearInterval(tutorialPlayInterval)
+      tutorialPlayInterval = null
+    }
+  }
+
+  function setTutorialStep(index: number) {
+    if (index >= 0 && index < tutorialSteps.value.length) {
+      tutorialCurrentStepIndex.value = index
+      syncMatchStepFromTutorial()
+    }
+  }
+
   return {
     pattern, testString, currentStep, isPlaying, nfa, matchResult, ast, error,
     selectedTemplate, groupColors, matchHighlight,
+    tutorialMode, tutorialSegments, tutorialSteps, tutorialCurrentStepIndex,
+    tutorialIsPlaying, currentTutorialStep, tutorialHighlightedStates,
+    tutorialHighlightedTransitions, tutorialHighlightedSegments,
     execute, setPattern, setTestString, applyTemplate,
-    stepForward, stepBackward, resetStep, play, stop
+    stepForward, stepBackward, resetStep, play, stop,
+    toggleTutorialMode, tutorialStepForward, tutorialStepBackward,
+    tutorialResetStep, tutorialPlay, stopTutorialPlay, setTutorialStep
   }
 })

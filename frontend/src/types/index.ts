@@ -55,3 +55,34 @@ export interface ASTNode {
   children?: ASTNode[]
   groupIndex?: number
 }
+
+export interface ExpressionSegment {
+  id: number
+  text: string
+  type: ASTNode['type'] | 'quantifier' | 'escape'
+  explanation: string
+  example?: string
+  startPos: number
+  endPos: number
+}
+
+export interface TutorialStep {
+  id: number
+  phase: 'intro' | 'structure' | 'state' | 'match' | 'conclusion'
+  title: string
+  description: string
+  highlightedSegmentIds?: number[]
+  highlightedStates?: number[]
+  highlightedTransitions?: { from: number; to: number }[]
+  matchStepIndex?: number
+  code?: string
+}
+
+export interface TutorialData {
+  pattern: string
+  testString: string
+  segments: ExpressionSegment[]
+  steps: TutorialStep[]
+  currentStepIndex: number
+  isPlaying: boolean
+}
